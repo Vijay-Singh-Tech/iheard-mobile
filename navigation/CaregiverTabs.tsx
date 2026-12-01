@@ -47,7 +47,7 @@ export default function CaregiverTabs({
 
   let content;
   if (tab === 'Recharge') {
-    content = <RechargeScreen />;
+    content = <RechargeScreen caregiverId={caregiverId} />;
   } else if (!careRecipient && tab !== 'Profile') {
     content = (
       <View style={styles.emptyState}>
@@ -88,7 +88,8 @@ export default function CaregiverTabs({
   } else if (careRecipient && tab === 'Care') {
     content = (
       <CareResourcesScreen
-        recipientName={careRecipient.preferred_name}
+        caregiverId={caregiverId}
+        recipient={careRecipient}
         onStartAssessment={() => setFlow('wellbeing')}
       />
     );
