@@ -47,7 +47,7 @@ export default function CaregiverTabs({
 
   let content;
   if (tab === 'Recharge') {
-    content = <RechargeScreen />;
+    content = <RechargeScreen caregiverId={caregiverId} />;
   } else if (!careRecipient && tab !== 'Profile') {
     content = (
       <View style={styles.emptyState}>

@@ -11,10 +11,11 @@
         "expo-audio",
         {
           "microphonePermission": "Allow iHEARD to record your caregiver voice check-in.",
-          "enableBackgroundPlayback": false,
+          "enableBackgroundPlayback": true,
           "enableBackgroundRecording": false
         }
-      ]
+      ],
+      "expo-video"
     ],
     "ios": {
       "supportsTablet": true,
