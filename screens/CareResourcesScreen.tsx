@@ -6,6 +6,7 @@ import TodayIcon from '../components/TodayIcon';
 import type { TodayIconName } from '../components/TodayIcon';
 import type { CareRecipient } from '../App';
 import { supabase } from '../services/supabase';
+import FindSupportDemo from './FindSupportDemo';
 
 type CareResourcesScreenProps = {
   caregiverId: string;
@@ -26,7 +27,8 @@ export default function CareResourcesScreen({
   }
 
   return (
-    <ScrollView ref={scroll} style={styles.screen} contentContainerStyle={styles.scrollContent}>
+    <ScrollView ref={scroll} keyboardShouldPersistTaps={page === 'Find Support' ? 'handled' : undefined}
+      automaticallyAdjustKeyboardInsets={page === 'Find Support'} style={styles.screen} contentContainerStyle={styles.scrollContent}>
       <View style={styles.brandBar}>
         <View accessible accessibilityLabel="iHEARD" style={styles.brand}>
           <TodayIcon name="brand" size={29} />
@@ -50,10 +52,11 @@ export default function CareResourcesScreen({
           {page === 'Assess' && <Assess caregiverId={caregiverId} recipient={recipient} onStart={onStartAssessment} />}
           {page === 'Care Journal' && <Journal caregiverId={caregiverId} />}
           {page === 'Find Support' && <>
-            <Text style={styles.subtitle}>Use these external directories to look for local clinicians and caregiver services.</Text>
+            <FindSupportDemo onPreviewChange={() => scroll.current?.scrollTo({ y: 0, animated: false })} />
+            <Text style={styles.cardTitle}>Official directories for real services</Text>
             <ExternalLink label="Medicare Care Compare · doctors and clinicians" url="https://www.medicare.gov/care-compare/" />
             <ExternalLink label="ACL Eldercare Locator · local caregiver and respite services" url="https://eldercare.acl.gov/home" />
-            <Text style={styles.availability}>In-app ZIP code and radius search · Coming Soon</Text>
+            <Text style={styles.availability}>Live in-app provider search · Coming Soon</Text>
           </>}
           {page === 'When to Get Help' && <>
             <View style={[styles.panel, styles.safetyCard]}>
@@ -73,7 +76,7 @@ export default function CareResourcesScreen({
           </View>
           <ResourceCard icon="book" title="Learn" description="Care topics, practical tips, and short guides" onPress={() => openPage('Learn')} />
           <ResourceCard icon="assessment" title="Assess" description="Take a wellbeing check and review past results" onPress={() => openPage('Assess')} />
-          <ResourceCard icon="support" title="Find Support" description="Trusted clinician and caregiver directories" onPress={() => openPage('Find Support')} />
+          <ResourceCard icon="support" title="Find Support" description="Simulated search and official directories" onPress={() => openPage('Find Support')} />
           <ResourceCard icon="note" title="Care Journal" description="Read saved observations and voice transcripts" onPress={() => openPage('Care Journal')} />
           <ResourceCard icon="shield" title="When to Get Help" description="When to contact a professional or seek emergency help" safety onPress={() => openPage('When to Get Help')} />
         </>}
