@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
   View,
 } from 'react-native';
-import { Text } from '../components/AppText';
+import { Text, TextInput } from '../components/AppText';
 import {
   AudioModule,
   RecordingPresets,
@@ -17,12 +19,16 @@ import {
   useAudioRecorderState,
 } from 'expo-audio';
 import { File } from 'expo-file-system';
+import { FunctionsHttpError } from '@supabase/supabase-js';
 
 import TodayIcon from '../components/TodayIcon';
 import { supabase } from '../services/supabase';
+import { companionMessageLimit } from './useCompanionConversation';
+import type { CompanionConversation } from './useCompanionConversation';
 
 type VoiceInputScreenProps = {
   careRecipientId?: string;
+  companion: CompanionConversation;
   onReturnHome: () => void;
   onNavigationLockChange: (locked: boolean) => void;
 };
@@ -77,9 +83,13 @@ function formatDuration(durationMillis: number) {
 
 export default function VoiceInputScreen({
   careRecipientId,
+  companion,
   onReturnHome,
   onNavigationLockChange,
 }: VoiceInputScreenProps) {
+  const [isCompanion, setIsCompanion] = useState(true);
+  const scroll = useRef<ScrollView>(null);
+  const temporaryAudio = useRef<string | null>(null);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recorderState = useAudioRecorderState(recorder);
   const [recordingUri, setRecordingUri] = useState<string | null>(null);
@@ -152,6 +162,7 @@ export default function VoiceInputScreen({
 
     return () => {
       isMountedRef.current = false;
+      if (temporaryAudio.current) deleteTemporaryAudio(temporaryAudio.current);
 
       try {
         playerRef.current.pause();
@@ -181,6 +192,10 @@ export default function VoiceInputScreen({
       }
 
       player.pause();
+      if (temporaryAudio.current) {
+        deleteTemporaryAudio(temporaryAudio.current);
+        temporaryAudio.current = null;
+      }
       setRecordingUri(null);
       await setAudioModeAsync({
         allowsRecording: true,
@@ -235,6 +250,7 @@ export default function VoiceInputScreen({
         return;
       }
 
+      if (isCompanion) temporaryAudio.current = recorder.uri;
       setRecordingUri(recorder.uri);
       setRecordedAt(new Date());
     } catch {
@@ -291,18 +307,33 @@ export default function VoiceInputScreen({
       const formData = new FormData();
       formData.append('file', audioFile, 'voice-check-in.m4a');
 
-      const { data, error } =
-        await supabase.functions.invoke<TranscriptionResponse>(
-          'transcribe-audio',
-          { body: formData }
-        );
+      const { data, error } = await supabase.functions.invoke<TranscriptionResponse>(
+        'transcribe-audio',
+        { body: formData, timeout: 35_000 }
+      );
 
-      if (error || typeof data?.text !== 'string' || !data.text.trim()) {
-        throw new Error('Transcription failed');
+      if (error) {
+        const status = error instanceof FunctionsHttpError ? error.context.status : undefined;
+        console.warn('Voice transcription failed', { status, kind: error.name, bytes: audioFile.size });
+        if (status === 401 || status === 403) {
+          if (isMountedRef.current) setFeedback('Sign in again to transcribe this recording.');
+          return;
+        }
+        if (status === 400 || status === 413 || status === 415) {
+          if (isMountedRef.current) setFeedback('This audio could not be accepted. Try making a shorter recording.');
+          return;
+        }
+        throw error;
       }
 
+      const text = typeof data?.text === 'string' ? data.text.trim() : '';
+      if (!text) {
+        if (isMountedRef.current) setFeedback('No speech was transcribed. Try again or type your message.');
+        return;
+      }
       if (isMountedRef.current) {
-        setTranscript(data.text.trim());
+        setTranscript(text);
+        if (isCompanion) companion.setDraft((draft) => draft.trim() ? draft + '\n' + text : text);
       }
     } catch {
       if (isMountedRef.current) {
@@ -316,9 +347,9 @@ export default function VoiceInputScreen({
   }
 
   async function handleSaveJournalEntry() {
-    const normalizedTranscript = transcript?.trim();
+    const normalizedTranscript = (isCompanion ? companion.draft : transcript)?.trim();
 
-    if (!normalizedTranscript || isJournalSaved) {
+    if (!normalizedTranscript || (isCompanion ? companion.savedText === normalizedTranscript : isJournalSaved)) {
       return;
     }
 
@@ -348,7 +379,8 @@ export default function VoiceInputScreen({
       }
 
       if (isMountedRef.current) {
-        setIsJournalSaved(true);
+        if (isCompanion) companion.setSavedText(normalizedTranscript);
+        else setIsJournalSaved(true);
       }
     } catch {
       if (isMountedRef.current) {
@@ -404,7 +436,7 @@ export default function VoiceInputScreen({
     }
   }
 
-  const isWorking = isBusy || isTranscribing || isSavingJournal || isPreparingSupport;
+  const isWorking = isBusy || isTranscribing || isSavingJournal || isPreparingSupport || companion.sending;
   const navigationLocked = isWorking || isRecording || permissionState === 'checking';
   const isDemo = !hasStartedConversation;
   const canUseMicrophone = permissionState !== 'denied' || canAskForPermissionAgain;
@@ -421,6 +453,30 @@ export default function VoiceInputScreen({
   useEffect(() => {
     return () => onNavigationLockChange(false);
   }, [onNavigationLockChange]);
+
+  useEffect(() => {
+    if (companion.exchanges.length === 0) return;
+    const frame = requestAnimationFrame(() => scroll.current?.scrollToEnd({ animated: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [companion.exchanges.length]);
+
+  function switchMode() {
+    player.pause();
+    if (temporaryAudio.current) {
+      deleteTemporaryAudio(temporaryAudio.current);
+      temporaryAudio.current = null;
+    }
+    setRecordingUri(null);
+    setTranscript(null);
+    setFeedback(null);
+    setJournalSaveError(null);
+    setIsJournalSaved(false);
+    setCaregiverSupport(null);
+    setCaregiverSupportError(null);
+    setHasStartedConversation(false);
+    setIsCompanion(!isCompanion);
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  }
 
   return (
     <View style={styles.screen}>
@@ -442,7 +498,8 @@ export default function VoiceInputScreen({
         </View>
       </View>
 
-      <ScrollView style={styles.scrollView} contentContainerStyle={styles.content}>
+      <ScrollView ref={scroll} style={styles.scrollView} contentContainerStyle={styles.content}
+        automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled">
         <View style={styles.intro}>
           <View style={styles.headingRow}>
             <TodayIcon name="chat" size={29} />
@@ -451,7 +508,26 @@ export default function VoiceInputScreen({
           <Text style={styles.subtitle}>Share what’s happening with you or the person you care for, in your own words.</Text>
         </View>
 
-        {isDemo && (
+        <ConversationAction label={isCompanion ? 'Voice journal check-in' : 'Back to AI companion'}
+          disabled={navigationLocked} onPress={switchMode} />
+        {isCompanion && <>
+          <Text style={styles.safetyNote}>iHEARD is an AI companion. It isn’t a human or licensed therapist and cannot monitor emergencies. Chat stays in this app session. Messages you send are processed by AI.</Text>
+          <View style={styles.supportCard}>
+            <Text style={styles.messageTag}>iHEARD · AI companion</Text>
+            <Text style={styles.messageText}>Hi, I’m iHEARD. I’m here to listen. How are things going for you today?</Text>
+          </View>
+          {companion.exchanges.map(({ prompt, reply, urgent }, index) => (
+            <View key={index} style={styles.exchange}>
+              <View style={styles.caregiverCard}><Text style={styles.messageTag}>You</Text><Text style={styles.messageText}>{prompt}</Text></View>
+              <View style={[styles.supportCard, urgent && styles.urgentCard]}>
+                <Text style={styles.messageTag}>iHEARD · AI companion</Text>
+                {urgent && <Text style={styles.error}>Urgent support may be needed</Text>}
+                <Text style={styles.messageText}>{reply}</Text>
+              </View>
+            </View>
+          ))}
+        </>}
+        {!isCompanion && isDemo && (
           <>
             <View style={styles.caregiverMessage}>
               <View style={styles.caregiverCard}>
@@ -505,7 +581,9 @@ export default function VoiceInputScreen({
                 <Text style={styles.audioDuration}>{recordingDuration}</Text>
               </Pressable>
               {transcript ? (
-                <Text accessibilityLiveRegion="polite" style={styles.messageText}>{transcript}</Text>
+                <Text accessibilityLiveRegion="polite" style={styles.messageText}>
+                  {isCompanion ? 'Transcript added to your draft. Review or edit it before sending.' : transcript}
+                </Text>
               ) : (
                 <ConversationAction
                   label={isTranscribing ? 'Transcribing…' : 'Transcribe recording'}
@@ -518,7 +596,40 @@ export default function VoiceInputScreen({
           </View>
         )}
 
-        {transcript && !isJournalSaved && (
+        {isCompanion && <>
+          <TextInput accessibilityLabel="Message draft" multiline value={companion.draft}
+            onChangeText={companion.setDraft} editable={!isWorking && !isRecording}
+            placeholder="Type or review your transcript"
+            placeholderTextColor="#70637e" style={styles.draft} />
+          <ConversationAction label={companion.sending ? 'iHEARD is replying…' : 'Send message'}
+            disabled={navigationLocked || !companion.draft.trim()} onPress={() => {
+              Keyboard.dismiss();
+              void companion.send();
+            }} />
+          <ConversationAction label={isSavingJournal ? 'Saving…' : 'Save to Care Journal'}
+            disabled={navigationLocked || !companion.draft.trim() || companion.savedText === companion.draft.trim()}
+            onPress={handleSaveJournalEntry} />
+          {!!companion.draft.trim() && companion.savedText === companion.draft.trim() &&
+            <Text accessibilityLiveRegion="polite" style={styles.status}>Journal entry saved.</Text>}
+          {!!companion.error && <Text accessibilityRole="alert" style={styles.error}>{companion.error}</Text>}
+          {(companion.exchanges.length > 0 || companion.draft.length > 0) &&
+            <ConversationAction label="New chat" disabled={navigationLocked} onPress={() => Alert.alert(
+              'Start a new chat?', 'This clears the current conversation and draft.',
+              [{ text: 'Cancel', style: 'cancel' }, { text: 'New chat', style: 'destructive', onPress: () => {
+                player.pause();
+                if (temporaryAudio.current) deleteTemporaryAudio(temporaryAudio.current);
+                temporaryAudio.current = null;
+                setRecordingUri(null);
+                setTranscript(null);
+                setFeedback(null);
+                setJournalSaveError(null);
+                companion.reset();
+                scroll.current?.scrollTo({ y: 0, animated: false });
+              } }],
+            )} />}
+        </>}
+
+        {!isCompanion && transcript && !isJournalSaved && (
           <ConversationAction
             label={isSavingJournal ? 'Saving…' : 'Save journal entry'}
             disabled={isWorking}
@@ -526,11 +637,11 @@ export default function VoiceInputScreen({
           />
         )}
 
-        {isJournalSaved && (
+        {!isCompanion && isJournalSaved && (
           <Text accessibilityLiveRegion="polite" style={styles.status}>Journal entry saved.</Text>
         )}
 
-        {isJournalSaved && !caregiverSupport && (
+        {!isCompanion && isJournalSaved && !caregiverSupport && (
           <ConversationAction
             label={isPreparingSupport ? 'Preparing support…' : 'Get AI caregiver support'}
             disabled={isWorking}
@@ -538,7 +649,7 @@ export default function VoiceInputScreen({
           />
         )}
 
-        {caregiverSupport && (
+        {!isCompanion && caregiverSupport && (
           <View accessibilityLiveRegion="polite" style={styles.supportMessage}>
             <SupportAvatar />
             <View style={styles.supportBody}>
@@ -596,14 +707,23 @@ export default function VoiceInputScreen({
           </Pressable>
           <Text style={styles.recordLabel}>{isRecording ? 'Stop recording' : 'Tap to talk'}</Text>
         </View>
-        <View accessible accessibilityLabel="Type instead, unavailable" accessibilityState={{ disabled: true }} style={styles.typeControl}>
+        {!isCompanion && <View accessible accessibilityLabel="Type instead, unavailable" accessibilityState={{ disabled: true }} style={styles.typeControl}>
           <View style={styles.typeIcon}><TodayIcon name="keyboard" size={20} color="#746287" /></View>
           <Text style={styles.typeLabel}>Type instead</Text>
           <Text style={styles.unavailable}>Unavailable</Text>
-        </View>
+        </View>}
       </View>
     </View>
   );
+}
+
+function deleteTemporaryAudio(uri: string) {
+  try {
+    const file = new File(uri);
+    if (file.exists) file.delete();
+  } catch {
+    // The OS may have already removed the cached recording.
+  }
 }
 
 function formatTime(date: Date) {
@@ -653,6 +773,9 @@ function ConversationAction({ label, disabled, onPress }: {
 }
 
 const styles = StyleSheet.create({
+  exchange: { gap: 8 },
+  draft: { minHeight: 80, padding: 12, borderWidth: 1, borderColor: '#cab8e4',
+    borderRadius: 12, color: '#30283c', backgroundColor: '#fff', fontSize: 16, textAlignVertical: 'top' },
   screen: { flex: 1, backgroundColor: '#fbfaff' },
   brandBar: {
     minHeight: 44, justifyContent: 'center', alignItems: 'center',

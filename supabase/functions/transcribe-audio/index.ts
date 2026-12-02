@@ -77,21 +77,29 @@ export default {
     openAiFormData.append('file', audioFile, audioFile.name || 'recording.m4a');
     openAiFormData.append('model', 'gpt-transcribe');
 
-    let openAiResponse: Response;
+    let openAiResponse: Response | undefined;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        openAiResponse = await fetch(OPENAI_TRANSCRIPTIONS_URL, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${openAiApiKey}` },
+          body: openAiFormData,
+          signal: AbortSignal.timeout(15_000),
+        });
 
-    try {
-      openAiResponse = await fetch(OPENAI_TRANSCRIPTIONS_URL, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${openAiApiKey}`,
-        },
-        body: openAiFormData,
-      });
-    } catch {
-      return jsonError('Transcription failed. Please try again.', 502);
+        if (openAiResponse.ok) break;
+        const status = openAiResponse.status;
+        console.warn('Transcription provider rejected request', { status, attempt });
+        await openAiResponse.body?.cancel().catch(() => undefined);
+        if (![500, 502, 503, 504].includes(status)) break;
+      } catch {
+        openAiResponse = undefined;
+        console.warn('Transcription provider request failed', { attempt });
+      }
+      if (attempt === 1) await new Promise((resolve) => setTimeout(resolve, 350));
     }
 
-    if (!openAiResponse.ok) {
+    if (!openAiResponse?.ok) {
       return jsonError('Transcription failed. Please try again.', 502);
     }
 

@@ -9,6 +9,7 @@ import CareResourcesScreen from '../screens/CareResourcesScreen';
 import CaregiverHomeScreen from '../screens/CaregiverHomeScreen';
 import ProfileTabScreen from '../screens/ProfileTabScreen';
 import RechargeScreen from '../screens/RechargeScreen';
+import { useCompanionConversation } from '../screens/useCompanionConversation';
 import VoiceInputScreen from '../screens/VoiceInputScreen';
 import WellbeingCheckScreen from '../screens/WellbeingCheckScreen';
 
@@ -39,6 +40,7 @@ export default function CaregiverTabs({
 }: CaregiverTabsProps) {
   const [tab, setTab] = useState<Tab>('Today');
   const [flow, setFlow] = useState<'wellbeing' | null>(null);
+  const companion = useCompanionConversation();
   const [voiceNavigationLocked, setVoiceNavigationLocked] = useState(false);
 
   function openVoice() {
@@ -48,7 +50,7 @@ export default function CaregiverTabs({
   let content;
   if (tab === 'Recharge') {
     content = <RechargeScreen caregiverId={caregiverId} />;
-  } else if (!careRecipient && tab !== 'Profile') {
+  } else if (!careRecipient && tab !== 'Profile' && tab !== 'iHEARD') {
     content = (
       <View style={styles.emptyState}>
         <TodayIcon name="care" size={34} />
@@ -67,10 +69,11 @@ export default function CaregiverTabs({
         returnLabel={tab === 'Care' ? 'Return to Care' : 'Return to Today'}
       />
     );
-  } else if (careRecipient && tab === 'iHEARD') {
+  } else if (tab === 'iHEARD') {
     content = (
       <VoiceInputScreen
-        careRecipientId={careRecipient.id}
+        careRecipientId={careRecipient?.id}
+        companion={companion}
         onReturnHome={() => setTab('Today')}
         onNavigationLockChange={setVoiceNavigationLocked}
       />
